@@ -57,7 +57,8 @@ def main():
     parser.add_argument("--image", required=True)
     args = parser.parse_args()
     subprocess.run([
-        "docker", "run", "--rm", "-i", "--network", "none", "--read-only",
+        "docker", "run", "--rm", "-i", "--user", "1000:1000",
+        "--network", "none", "--read-only",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--env", "WAREHOUSE_PATH=s3://diagnostic-no-write/",
         "--entrypoint", "python", args.image, "-B", "-",

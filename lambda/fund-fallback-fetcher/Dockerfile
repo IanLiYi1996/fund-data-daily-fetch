@@ -13,6 +13,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY shared/ ./shared/
 COPY fund-fallback-fetcher/handler.py .
+RUN chmod -R a+rX /var/task/shared && chmod a+r /var/task/handler.py
 
 ENTRYPOINT ["python", "-m", "awslambdaric"]
 CMD ["handler.lambda_handler"]
