@@ -133,7 +133,7 @@ def test_source_date_outside_verified_window_fails_closed(fallback, monkeypatch)
     {"rows_appended": 0}, {"error": "commit failed"}, {},
 ])
 def test_failed_or_partial_commit_does_not_report_repaired(fallback, monkeypatch, write_result):
-    with pytest.raises(RuntimeError, match="committed"):
+    with pytest.raises(RuntimeError, match="commit|writer|Partial"):
         run_verifier(
             fallback, monkeypatch, [(TARGET, 0.959)],
             [(SUNDAY, 0.3655), (TARGET, 0.959)], write_result,

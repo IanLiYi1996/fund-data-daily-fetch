@@ -444,7 +444,7 @@ export class FundDataFetchStack extends Stack {
         lambdaFunction: fundFallbackLambda,
         retryOnServiceExceptions: true,
         payloadResponseOnly: true,
-        payload: sfn.TaskInput.fromObject({}),
+        payload: sfn.TaskInput.fromJsonPathAt("$"),
         comment: "Fill fund_daily gaps via 天天基金 REST API",
       }
     ).addCatch(
@@ -458,11 +458,28 @@ export class FundDataFetchStack extends Stack {
       { errors: ["States.ALL"] }
     );
 
+    const fallbackSeed = new sfn.Pass(this, "FundFallbackSeed", {
+      parameters: { run_id: sfn.JsonPath.executionId },
+    });
+    const fallbackResume = new sfn.Pass(this, "FundFallbackResumeInput", {
+      inputPath: "$.continuation",
+    });
+    const fallbackWait = new sfn.Wait(this, "FundFallbackWait", {
+      time: sfn.WaitTime.duration(Duration.seconds(10)),
+    }).next(fallbackResume);
+    const fallbackComplete = new sfn.Pass(this, "FundFallbackComplete");
+    fundFallbackTask.next(
+      new sfn.Choice(this, "FundFallbackContinueChoice")
+        .when(sfn.Condition.isPresent("$.continuation"), fallbackWait)
+        .otherwise(fallbackComplete)
+    );
+    fallbackResume.next(fundFallbackTask);
+
     const fundBranch = new sfn.Pass(this, "FundSeed", {
       result: sfn.Result.fromObject({
         fund_partitions: FUND_TABLES.map((table) => ({ table })),
       }),
-    }).next(fundMap).next(fundFallbackTask);
+    }).next(fundMap).next(fallbackSeed).next(fundFallbackTask);
 
     parallelCollection.branch(fundBranch);
 

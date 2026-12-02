@@ -1,0 +1,6 @@
+# Keep every running dependency and shared writer/schema version.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+RUN python -c "import hashlib; from pathlib import Path; assert hashlib.sha256(Path('/var/task/handler.py').read_bytes()).hexdigest() == '97d95e584923331dd8d8b17583273f236f1ddc711611e4347c910fd241667c3e'"
+COPY --chmod=0644 fund-fallback-fetcher/handler.py /var/task/handler.py
+COPY --chmod=0644 shared/fallback_run.py /var/task/shared/fallback_run.py
