@@ -144,3 +144,70 @@ def test_writer_uses_quote_date_not_run_date(tmp_path):
     r = got.set_index("fund_code").loc["508000"]
     assert r["latest_price"] == pytest.approx(1.860)
     assert r["volume"] == pytest.approx(776.14)
+
+
+# --- _get_sina_hq retry -------------------------------------------------------
+# 2026-12-13 17:01 UTC: one 403 from hq.sinajs.cn failed the whole table. It was
+# the only Forbidden in a month of Lambda logs and the same 103-symbol request
+# returned 200 from EC2 hours later, i.e. transient throttling. Retry 403/429/5xx
+# with backoff; other 4xx stay fatal.
+
+class _Resp:
+    def __init__(self, status, text=""):
+        self.status_code = status
+        self.text = text
+        self.encoding = None
+
+    def raise_for_status(self):
+        import requests
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} Client Error")
+
+
+def _fake_requests(monkeypatch, responses):
+    calls, sleeps = [], []
+
+    def get(url, **kw):
+        calls.append(url)
+        r = responses.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    monkeypatch.setattr(fund_fetcher.requests, "get", get)
+    monkeypatch.setattr(fund_fetcher.time, "sleep", sleeps.append)
+    return calls, sleeps
+
+
+@pytest.mark.parametrize("status", [403, 429, 502])
+def test_sina_hq_retries_transient_status(monkeypatch, status):
+    calls, sleeps = _fake_requests(
+        monkeypatch, [_Resp(status), _Resp(status), _Resp(200, SINA_TEXT)])
+    assert fund_fetcher._get_sina_hq(["sh508000"]) == SINA_TEXT
+    assert len(calls) == 3
+    assert sleeps == list(fund_fetcher._SINA_HQ_RETRY_DELAYS)
+
+
+def test_sina_hq_retries_connection_error(monkeypatch):
+    import requests
+    calls, _ = _fake_requests(
+        monkeypatch, [requests.ConnectionError("reset"), _Resp(200, SINA_TEXT)])
+    assert fund_fetcher._get_sina_hq(["sh508000"]) == SINA_TEXT
+    assert len(calls) == 2
+
+
+def test_sina_hq_gives_up_after_retries(monkeypatch):
+    import requests
+    n = len(fund_fetcher._SINA_HQ_RETRY_DELAYS) + 1
+    calls, _ = _fake_requests(monkeypatch, [_Resp(403) for _ in range(n)])
+    with pytest.raises(requests.HTTPError, match="403"):
+        fund_fetcher._get_sina_hq(["sh508000"])
+    assert len(calls) == n
+
+
+def test_sina_hq_does_not_retry_other_4xx(monkeypatch):
+    import requests
+    calls, sleeps = _fake_requests(monkeypatch, [_Resp(404)])
+    with pytest.raises(requests.HTTPError, match="404"):
+        fund_fetcher._get_sina_hq(["sh508000"])
+    assert len(calls) == 1 and sleeps == []

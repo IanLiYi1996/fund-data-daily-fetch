@@ -1,5 +1,6 @@
 import math
 import re
+import time
 
 import akshare as ak
 import pandas as pd
@@ -52,16 +53,34 @@ def _reit_codes(fund_name_df: pd.DataFrame) -> list:
     return fund_name_df.loc[mask, "基金代码"].astype(str).tolist()
 
 
+# Sina occasionally throttles the Lambda egress: on 2026-12-13 a single 403
+# failed the whole table, the only one in a month, and the same request got
+# 200 hours later. Retry throttling / server errors / connection drops with
+# backoff; other 4xx (bad request shape) fail immediately.
+_SINA_HQ_RETRY_DELAYS = (5, 15)
+_SINA_HQ_RETRY_STATUS = {403, 429, 500, 502, 503, 504}
+
+
 def _get_sina_hq(symbols: list) -> str:
-    r = requests.get(
-        _SINA_HQ_URL + ",".join(symbols),
-        headers={"Referer": "https://finance.sina.com.cn",
-                 "User-Agent": "Mozilla/5.0"},
-        timeout=15,
-    )
-    r.raise_for_status()
-    r.encoding = "gbk"
-    return r.text
+    url = _SINA_HQ_URL + ",".join(symbols)
+    for attempt in range(len(_SINA_HQ_RETRY_DELAYS) + 1):
+        last = attempt == len(_SINA_HQ_RETRY_DELAYS)
+        try:
+            r = requests.get(
+                url,
+                headers={"Referer": "https://finance.sina.com.cn",
+                         "User-Agent": "Mozilla/5.0"},
+                timeout=15,
+            )
+        except (requests.ConnectionError, requests.Timeout):
+            if last:
+                raise
+        else:
+            if r.status_code not in _SINA_HQ_RETRY_STATUS or last:
+                r.raise_for_status()
+                r.encoding = "gbk"
+                return r.text
+        time.sleep(_SINA_HQ_RETRY_DELAYS[attempt])
 
 
 def _num(v: str) -> float:
